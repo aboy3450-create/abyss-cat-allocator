@@ -58,3 +58,39 @@ test('automatic date follows midnight while explicit historical date stays selec
   assert.equal(selectedRoundDate('2026-09-19',false,'2026-09-20'),'2026-09-19');
   assert.deepEqual(newSave({...fresh(),items:['a','b','c','d']}).items,DEFAULT_ITEMS);
 });
+for (const memberCount of [2,3,4]) {
+  test(`${memberCount}-person queue matches individual dealing across rounds and zero drops`, () => {
+    const members=['甲','乙','丙','丁'].slice(0,memberCount);
+    const save=newSave({id:'small',name:'隊伍',members});
+    const expected=Array.from({length:4},()=>Array(memberCount).fill(0));
+    const next=[0,0,0,0];
+    for (let round=0; round<500; round++) {
+      const qty=[round%7,round%11,0,round%5];
+      for (let item=0; item<4; item++) {
+        for (let piece=0; piece<qty[item]; piece++) {
+          expected[item][next[item]]++;
+          next[item]++;
+          if (next[item]===memberCount) next[item]=0;
+        }
+      }
+      Object.assign(save,allocate(save,qty));
+      assert.deepEqual(save.totals,expected);
+      assert.deepEqual(save.next,next);
+    }
+    for (const row of save.totals) assert.ok(Math.max(...row)-Math.min(...row)<=1);
+  });
+}
+test('three-person display and compact copy wrap after the third member', () => {
+  const save=newSave({id:'three',name:'三人',members:['甲','乙','丙']});
+  save.next=[2,0,0,0];
+  const result=allocate(save,[4,0,0,0]);
+  assert.deepEqual(result.allocations[0],[1,1,2]);
+  assert.equal(sequenceText(save.members,2,4),'丙 → 甲 → 乙 → 丙');
+  assert.equal(compactRoundText(save.members,{date:'2026-11-08',dayRound:1,qty:[4,0,0,0],...result}),'1108(1) 證明：丙×2、甲、乙。');
+  assert.equal(sequenceText(['甲','乙'],1,3),'乙 → 甲 → 乙');
+});
+test('team size is restricted to 2–4 distinct nonempty names', () => {
+  for (const members of [[],['甲'],['甲','乙','丙','丁','戊'],['甲','甲'],['甲','乙',' ']]) {
+    assert.throws(()=>newSave({id:'invalid',name:'隊伍',members}));
+  }
+});

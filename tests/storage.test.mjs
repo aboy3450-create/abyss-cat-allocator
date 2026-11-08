@@ -108,3 +108,27 @@ test('daily round numbering resets by date, survives reload and undo, and preser
   const rows=(await db.queryHistory(save.id,'2026-09-19','2026-09-20')).rows;
   assert.deepEqual(rows.map(row=>[row.date,row.dayRound]),[['2026-09-20',2],['2026-09-20',1],['2026-09-19',2],['2026-09-19',1]]);
 });
+for (const size of [2,3]) {
+  test(`${size}-person saves reload, undo, query and restore backups without adding a phantom member`, async () => {
+    let save=await db.createSave({name:`${size}人`,members:['甲','乙','丙'].slice(0,size)});
+    ({save}=await db.addRound(save.id,save.version,'2026-11-08',[size+1,0,1,2],'R8 給甲'));
+    const original=await db.getSave(save.id);
+    ({save}=await db.addRound(save.id,save.version,'2026-11-09',[2,1,0,0]));
+    save=await db.undoRound(save.id,save.version);
+    assert.deepEqual(save.totals,original.totals);
+    assert.deepEqual(save.next,original.next);
+    const backup=await db.exportSave(save.id);
+    const imported=await db.importSave(backup);
+    assert.deepEqual(imported.members,original.members);
+    assert.deepEqual(imported.totals,original.totals);
+    assert.deepEqual(imported.next,original.next);
+    const round=(await db.queryHistory(imported.id,'2026-11-08','2026-11-09')).rows[0];
+    assert.equal(round.note,'R8 給甲');
+    assert.ok(round.allocations.every(row=>row.length===size));
+    const resumed=await db.addRound(imported.id,imported.version,'2026-11-09',[1,0,0,0]);
+    assert.equal(resumed.round.before[0],1);
+    assert.equal(resumed.round.allocations[0][1],1);
+    assert.equal(resumed.round.dayRound,1);
+    assert.equal((await db.getSave(original.id)).count,1);
+  });
+}

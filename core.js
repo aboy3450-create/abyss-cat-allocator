@@ -1,9 +1,9 @@
 export const DEFAULT_ITEMS = ['證明', '結晶(100)', '結晶(300)', '結晶(500)'];
 export const MAX_QUANTITY = 1000000;
 export function names(value, label) {
-  if (!Array.isArray(value) || value.length !== 4 || value.some(n => typeof n !== 'string' || !n.trim() || n.trim().length > 30)) throw new Error(`${label}需要四個名稱，每個 1～30 字。`);
+  if (!Array.isArray(value) || value.length < 2 || value.length > 4 || value.some(n => typeof n !== 'string' || !n.trim() || n.trim().length > 30)) throw new Error(`${label}需要 2～4 個名稱，每個 1～30 字。`);
   const result = value.map(n => n.trim());
-  if (new Set(result.map(n => n.toLocaleLowerCase())).size !== 4) throw new Error(`${label}名稱不能重複。`);
+  if (new Set(result.map(n => n.toLocaleLowerCase())).size !== result.length) throw new Error(`${label}名稱不能重複。`);
   return result;
 }
 export function quantities(value) {
@@ -14,7 +14,7 @@ export function validDate(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || !Number.isFinite(Date.parse(value)) || new Date(value).toISOString().slice(0, 10) !== value) throw new Error('請選擇有效日期。');
   return value;
 }
-export const emptyTotals = () => Array.from({ length: 4 }, () => [0, 0, 0, 0]);
+export const emptyTotals = (memberCount = 4) => Array.from({ length: 4 }, () => Array(memberCount).fill(0));
 export function validNote(note = '') {
   if (typeof note !== 'string' || note.length > 2000) throw new Error('註解最多 2,000 字。');
   return note.trim();
@@ -22,14 +22,15 @@ export function validNote(note = '') {
 export function newSave({ id, name, members, now = new Date().toISOString() }) {
   const people = names(members, '隊員');
   if (typeof name !== 'string' || name.trim().length > 60) throw new Error('存檔名稱最多 60 字。');
-  return { id, name: name.trim() || people.join('・'), members: people, items: [...DEFAULT_ITEMS], totals: emptyTotals(), next: [0, 0, 0, 0], count: 0, lastSeq: 0, version: 0, createdAt: now, updatedAt: now };
+  return { id, name: name.trim() || people.join('・'), members: people, items: [...DEFAULT_ITEMS], totals: emptyTotals(people.length), next: [0, 0, 0, 0], count: 0, lastSeq: 0, version: 0, createdAt: now, updatedAt: now };
 }
-// Each item has its own rotating queue. O(4 × 4), independent of quantity.
+// Each of the four items has its own queue of 2–4 members, independent of quantity.
 export function allocate(save, input) {
   const qty = quantities(input);
+  const memberCount = save.members.length;
   const allocations = qty.map((n, item) => {
-    const row = [0, 0, 0, 0].map(() => Math.floor(n / 4));
-    for (let i = 0; i < n % 4; i++) row[(save.next[item] + i) % 4]++;
+    const row = Array(memberCount).fill(Math.floor(n / memberCount));
+    for (let i = 0; i < n % memberCount; i++) row[(save.next[item] + i) % memberCount]++;
     return row;
   });
   const totals = save.totals.map((row, item) => row.map((n, person) => {
@@ -37,12 +38,12 @@ export function allocate(save, input) {
     if (!Number.isSafeInteger(sum)) throw new Error('累計數量超過可精確計算範圍，請備份後建立新存檔。');
     return sum;
   }));
-  return { allocations, totals, before: [...save.next], next: save.next.map((n, i) => (n + qty[i]) % 4) };
+  return { allocations, totals, before: [...save.next], next: save.next.map((n, i) => (n + qty[i]) % memberCount) };
 }
 export function sequenceText(members, start, quantity) {
   if (!quantity) return '本輪 0 個，順序不變';
-  const cycle = Array.from({ length: 4 }, (_, i) => members[(start + i) % 4]);
-  const whole = Math.floor(quantity / 4), rest = quantity % 4;
+  const cycle = Array.from({ length: members.length }, (_, i) => members[(start + i) % members.length]);
+  const whole = Math.floor(quantity / members.length), rest = quantity % members.length;
   if (!whole) return cycle.slice(0, rest).join(' → ');
   return `${cycle.join(' → ')}${whole > 1 ? `（${whole.toLocaleString()} 輪）` : ''}${rest ? ` → ${cycle.slice(0, rest).join(' → ')}` : ''}`;
 }
@@ -57,7 +58,7 @@ export function compactRoundText(members, round) {
   const labels = ['證明', '(100)', '(300)', '(500)'];
   const parts = round.qty.flatMap((quantity, item) => {
     if (!quantity) return [];
-    const recipients = Array.from({ length: 4 }, (_, offset) => (round.before[item] + offset) % 4)
+    const recipients = Array.from({ length: members.length }, (_, offset) => (round.before[item] + offset) % members.length)
       .filter(person => round.allocations[item][person] > 0)
       .map(person => `${members[person]}${round.allocations[item][person] > 1 ? `×${round.allocations[item][person]}` : ''}`);
     return [`${labels[item]}：${recipients.join('、')}`];

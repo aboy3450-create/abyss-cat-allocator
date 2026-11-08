@@ -150,9 +150,19 @@ async function startHistory() {
   history = { query: { from: $('history-from').value, to: $('history-to').value, mode: $('history-mode').value }, pages: [null], page: 0, result: null };
   await fetchHistory();
 }
+function updateMemberFields() {
+  const count = Number($('member-count').value);
+  [...document.querySelectorAll('[name=member]')].forEach((input, index) => {
+    const enabled = index < count;
+    input.disabled = !enabled;
+    input.required = enabled;
+    input.closest('label').classList.toggle('inactive-member', !enabled);
+    input.placeholder = enabled ? `第 ${index + 1} 位隊員名稱` : '未啟用，不參與分配';
+  });
+}
 function openCreate() {
   if (busy) return;
-  $('create-form').reset(); $('create-error').hidden = true; $('create-dialog').showModal(); $('new-name').focus();
+  $('create-form').reset(); updateMemberFields(); $('create-error').hidden = true; $('create-dialog').showModal(); $('new-name').focus();
 }
 function download(content, filename) {
   const url = URL.createObjectURL(new Blob([content], { type: 'application/json;charset=utf-8' }));
@@ -160,14 +170,15 @@ function download(content, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 $('new-save').onclick = $('empty-create').onclick = openCreate;
+$('member-count').onchange = updateMemberFields;
 $('close-create').onclick = () => $('create-dialog').close();
 $('create-form').onsubmit = async event => {
   event.preventDefault();
   if (hasDraft() && !await confirmAction('建立新存檔會清空目前尚未存檔的輸入，要繼續嗎？')) return;
   action(async () => {
     try {
-      const save = await db.createSave({ name: $('new-name').value, members: [...document.querySelectorAll('[name=member]')].map(el => el.value) });
-      $('create-dialog').close(); await loadSave(save.id); changed(); notify(`已建立「${save.name}」，四人順序已固定。`);
+      const save = await db.createSave({ name: $('new-name').value, members: [...document.querySelectorAll('[name=member]:not(:disabled)')].map(el => el.value) });
+      $('create-dialog').close(); await loadSave(save.id); changed(); notify(`已建立「${save.name}」，${save.members.length} 人分配順序已固定。`);
     } catch (error) { $('create-error').textContent = error.message; $('create-error').hidden = false; }
   });
 };
