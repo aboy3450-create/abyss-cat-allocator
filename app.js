@@ -1,4 +1,4 @@
-import { allocate, sequenceText, localDate, MAX_QUANTITY, roundLabel, compactRoundText, selectedRoundDate } from './core.js';
+import { planRound, planText, recordedText, localDate, MAX_QUANTITY, roundLabel, compactRoundText, selectedRoundDate } from './core.js';
 import * as db from './db.js';
 
 const $ = id => document.getElementById(id);
@@ -77,7 +77,7 @@ async function loadSave(id, clearDraft = true) {
   current = save; latest = round; remember(id);
   $('workspace').hidden = false; $('empty-state').hidden = true;
   if (clearDraft || previous !== id) {
-    renderInputs(); automaticDate = true; syncDate(); $('round-note').value = '';
+    renderInputs(); automaticDate = true; syncDate(); $('round-note').value = ''; $('draw-mode').checked = false;
   }
   renderSave(); resetHistory();
   if (clearDraft) switchTab('allocate');
@@ -92,15 +92,26 @@ function readQuantities() {
 }
 function renderPreview() {
   if (!current) return;
-  let result;
-  try { result = allocate(current, readQuantities()); } catch {}
+  const draw = $('draw-mode').checked;
+  const qty = readQuantities();
+  let plans;
+  try { plans = planRound(current, qty); } catch {}
+  const needRoll = draw && plans?.some(plan => plan.tail);
+  $('record-round').textContent = needRoll ? '擲骰並存檔' : '確認分配並存檔 →';
   current.items.forEach((item, i) => {
-    $(`next-${i}`).innerHTML = `下一位<strong>${esc(current.members[current.next[i]])}</strong>`;
-    $(`preview-${i}`).innerHTML = result ? result.allocations[i].some(Boolean) ? esc(sequenceText(current.members, current.next[i], readQuantities()[i])) : '<span class="muted">本輪 0 個<br>順序維持不變</span>' : '<span class="error">請填入有效的整數</span>';
+    const lotteryOnly = draw && plans?.[i].tail && !plans[i].catchUp.length && !plans[i].cycles;
+    $(`next-${i}`).innerHTML = lotteryOnly ? '本輪<strong>隨機決定</strong>' : `下一位<strong>${esc(current.members[current.next[i]])}</strong>`;
+    $(`preview-${i}`).innerHTML = plans ? qty[i] ? esc(planText(current.members, plans[i], draw)) : '<span class="muted">本輪 0 個<br>順序維持不變</span>' : '<span class="error">請填入有效的整數</span>';
   });
 }
 function roundDetails(round) {
-  return `<div class="result-grid">${current.items.map((item,i) => `<div class="result-item"><strong style="color:${colors[i]}">${esc(item)} · ${num(round.qty[i])} 個</strong><p>${esc(sequenceText(current.members, round.before[i], round.qty[i]))}</p></div>`).join('')}</div>${round.note ? `<div class="round-note-display"><strong>寶物註解</strong><p>${esc(round.note)}</p></div>` : ''}`;
+  const cards = current.items.map((item,i) => {
+    const pool = round.winners?.[i]?.length ? round.plans[i].eligible.map(p => current.members[p]) : [];
+    return `<div class="result-item"><strong style="color:${colors[i]}">${esc(item)} · ${num(round.qty[i])} 個</strong>
+      <p>${esc(recordedText(current.members, round, i))}</p>
+      ${pool.length ? `<small>參與擲骰　${esc(pool.join('、'))}</small>` : ''}</div>`;
+  });
+  return `<div class="result-grid">${cards.join('')}</div>${round.note ? `<div class="round-note-display"><strong>寶物註解</strong><p>${esc(round.note)}</p></div>` : ''}`;
 }
 function renderSave() {
   $('save-name').textContent = current.name;
@@ -170,6 +181,39 @@ function download(content, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 $('new-save').onclick = $('empty-create').onclick = openCreate;
+$('restart').onclick = () => {
+  const base = current.name.replace(/（第\d+局）$/, '');
+  let number = 2, name;
+  do {
+    const suffix = `（第${number++}局）`;
+    name = base.slice(0, 60 - suffix.length) + suffix;
+  } while (saves.some(save => save.name === name));
+  $('restart-name').value = name;
+  $('restart-name').setCustomValidity('');
+  $('restart-team').textContent = current.members.join(' → ');
+  $('restart-draft').hidden = !hasDraft();
+  $('restart-dialog').showModal();
+  $('restart-name').select();
+};
+$('close-restart').onclick = $('cancel-restart').onclick = () => $('restart-dialog').close();
+$('restart-name').oninput = () => $('restart-name').setCustomValidity('');
+$('restart-form').onsubmit = event => {
+  event.preventDefault();
+  const name = $('restart-name').value.trim();
+  if (!name || saves.some(save => save.name === name)) {
+    $('restart-name').setCustomValidity('請輸入未使用的新局名稱。');
+    $('restart-name').reportValidity();
+    return;
+  }
+  $('restart-dialog').close();
+  action(async () => {
+    const previous = current.name;
+    const save = await db.createSave({ name, members: current.members });
+    await loadSave(save.id);
+    changed();
+    notify(`已重開「${save.name}」，上一局「${previous}」可從「我的存檔」載入。`);
+  });
+};
 $('member-count').onchange = updateMemberFields;
 $('close-create').onclick = () => $('create-dialog').close();
 $('create-form').onsubmit = async event => {
@@ -182,15 +226,21 @@ $('create-form').onsubmit = async event => {
     } catch (error) { $('create-error').textContent = error.message; $('create-error').hidden = false; }
   });
 };
+$('draw-mode').onchange = renderPreview;
 $('round-form').onsubmit = event => {
   event.preventDefault();
   syncDate();
   action(async () => {
-    const result = await db.addRound(current.id, current.version, $('round-date').value, readQuantities(), $('round-note').value);
+    const result = await db.addRound(current.id, current.version, $('round-date').value, readQuantities(), $('round-note').value, $('draw-mode').checked);
     current = result.save; latest = result.round;
+    $('draw-mode').checked = false;
     for (const input of document.querySelectorAll('.quantity')) input.value = '0';
     $('round-note').value = ''; renderSave(); resetHistory(); await refreshSaves(); changed();
     notify(`${roundLabel(latest)} 已存檔${latest.qty.every(n => n === 0) ? '（四種道具皆為 0，順序維持不變）' : ''}。`);
+    if (latest.winners?.some(row => row.length)) {
+      notify(`${roundLabel(latest)} 已擲骰並存檔。下一輪會自動接續分配。`);
+      $('last-round').scrollIntoView?.({block:'nearest'});
+    }
   });
 };
 $('tab-allocate').onclick = () => switchTab('allocate');

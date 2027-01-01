@@ -1,4 +1,4 @@
-import { allocate, newSave, validDate, validNote, validateBackup } from './core.js';
+import { allocate, newSave, validDate, validNote, validateBackup, roundRecord, planRound, rollWinners } from './core.js';
 const DB_NAME = 'abyss-cat-allocator-v1';
 let connection;
 const req = request => new Promise((resolve, reject) => { request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
@@ -35,16 +35,17 @@ function checkVersion(save, version) {
   if (!save) throw new Error('找不到這份存檔。');
   if (save.version !== version) throw new Error('這份存檔已在另一個分頁更新。已重新載入，請確認分配預覽後再送出。');
 }
-export async function addRound(id, version, date, qty, note = '') {
+export async function addRound(id, version, date, qty, note = '', draw = false) {
   validDate(date);
   note = validNote(note);
   return transaction(['saves', 'rounds', 'days'], 'readwrite', async tx => {
     const saves = tx.objectStore('saves'), rounds = tx.objectStore('rounds'), days = tx.objectStore('days');
     const save = await req(saves.get(id));
     checkVersion(save, version);
-    const result = allocate(save, qty);
+    const winners = draw ? rollWinners(planRound(save, qty)) : null;
+    const result = allocate(save, qty, winners);
     const at = new Date().toISOString();
-    const round = { saveId: id, seq: save.lastSeq + 1, date, at, qty: [...qty], note, before: result.before, allocations: result.allocations };
+    const round = roundRecord(save, save.lastSeq + 1, date, at, qty, note, result, winners);
     const day = await req(days.get([id, date])) || { saveId: id, date, count: 0, qty: [0, 0, 0, 0] };
     day.count++; day.qty = day.qty.map((n, i) => n + qty[i]);
     round.dayRound = day.count;

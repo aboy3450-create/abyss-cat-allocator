@@ -18,12 +18,28 @@
       <aside class="panel saves-panel"><div class="section-heading"><h2>我的存檔</h2><span id="save-count" class="counter">0</span></div><p class="muted small">選擇隊伍，接續上次進度</p><div id="save-list"><p class="muted">正在讀取存檔…</p></div><div class="backup-tools"><button id="import-backup" class="quiet">↥ 匯入備份</button><p class="small muted">資料保存在此瀏覽器。換裝置或清除網站資料前，請先匯出備份。</p></div></aside>
       <section id="empty-state" class="panel empty" hidden><span class="empty-symbol">✦</span><h2>為你的隊伍開一份存檔</h2><p>第一次選好人數、排好順序，之後每次都接著分。<br>換一位隊員，就換另一份存檔。</p><button id="empty-create" class="primary">建立第一份存檔</button></section>
       <div id="workspace" hidden>
-        <section class="panel team-panel"><div class="section-heading"><div><p class="eyebrow">CURRENT SAVE</p><h2 id="save-name"></h2></div><button id="export-backup" class="quiet">↧ 匯出備份</button></div><ol id="members" class="member-order"></ol><div class="team-footer"><span>分配順序固定，與當天組隊順序無關</span><span id="save-status"></span></div></section>
+        <section class="panel team-panel">
+          <div class="section-heading">
+            <div><p class="eyebrow">目前存檔</p><h2 id="save-name"></h2></div>
+            <div class="team-actions">
+              <button id="restart" class="quiet">重開本局</button>
+              <button id="export-backup" class="quiet">↧ 匯出備份</button>
+            </div>
+          </div>
+          <ol id="members" class="member-order"></ol>
+          <div class="team-footer"><span>分配順序固定，與當天組隊順序無關</span><span id="save-status"></span></div>
+        </section>
         <nav class="tabs" aria-label="存檔功能"><button id="tab-allocate" class="active" aria-current="page">本輪分配</button><button id="tab-history">歷史查詢</button></nav>
         <section id="allocate-view">
-          <form id="round-form" class="panel"><div class="section-heading"><div><h2>本輪開到多少？</h2><p class="muted small">填入四種道具數量，0 也可以記錄。</p></div><div class="date-label"><label>紀錄日期<input type="date" id="round-date" required></label><span id="date-mode" class="muted small">自動使用今天</span><button id="use-today" type="button" class="quiet" hidden>使用今天</button></div></div><div id="item-inputs" class="item-grid"></div><label class="round-note-input" for="round-note">本輪寶物註解 <span class="muted small">選填 · 隨本輪保存</span><textarea id="round-note" rows="2" maxlength="2000" placeholder="例如：R8 改石 × 1，分給哪位隊員；其他寶物待分配"></textarea></label><div class="round-actions"><span class="muted small">確認後自動存檔，下輪接續分配</span><button type="submit" class="primary" id="record-round">確認分配並存檔 <span>→</span></button></div></form>
+          <form id="round-form" class="panel"><div class="section-heading"><div><h2>本輪開到多少？</h2><p class="muted small">填入四種道具數量，0 也可以記錄。</p></div><div class="date-label"><label>紀錄日期<input type="date" id="round-date" required></label><span id="date-mode" class="muted small">自動使用今天</span><button id="use-today" type="button" class="quiet" hidden>使用今天</button></div></div>
+            <label class="draw-mode">
+              <input type="checkbox" id="draw-mode">
+              <span><strong>最後隨機骰</strong><small>先補給累計較少的人，平分後的尾數才骰。只套用這一輪。</small></span>
+            </label>
+            <div id="item-inputs" class="item-grid"></div>
+            <label class="round-note-input" for="round-note">本輪寶物註解 <span class="muted small">選填 · 隨本輪保存</span><textarea id="round-note" rows="2" maxlength="2000" placeholder="例如：R8 改石 × 1，分給哪位隊員；其他寶物待分配"></textarea></label><div class="round-actions"><span class="muted small">確認後自動存檔，下輪接續分配</span><button type="submit" class="primary" id="record-round">確認分配並存檔 <span>→</span></button></div></form>
           <section id="last-round" class="panel" hidden></section>
-          <section class="panel totals-panel"><div class="section-heading"><h2>累計分配</h2><span id="round-count" class="muted small"></span></div><div id="totals-table" class="table-scroll"></div><p class="muted small footnote">四種道具分開累計，各自記住下一位。沒有最後一輪。</p></section>
+          <section class="panel totals-panel"><div class="section-heading"><h2>累計分配</h2><span id="round-count" class="muted small"></span></div><div id="totals-table" class="table-scroll"></div><p class="muted small footnote">四種道具各自累計。骰完可以繼續，優先分給累計較少的隊員。</p></section>
         </section>
         <section id="history-view" class="panel" hidden><div class="section-heading"><div><h2>歷史查詢</h2><p class="muted small">需要時再查詢，每頁最多 30 筆。</p></div></div><form id="history-form" class="history-filters"><label>開始日期<input id="history-from" type="date" required></label><label>結束日期<input id="history-to" type="date" required></label><label>查看方式<select id="history-mode"><option value="days">每日總量</option><option value="rounds">逐輪明細</option></select></label><button type="submit" class="primary">查詢紀錄</button></form><div id="history-results" class="history-empty">選擇日期後查詢；平常不載入歷史明細。</div><div class="pagination" id="history-pagination" hidden><button id="history-prev">← 上一頁</button><span id="history-page"></span><button id="history-next">下一頁 →</button></div></section>
       </div>
@@ -32,6 +48,16 @@
   </main>
   <dialog id="create-dialog"><form id="create-form"><div class="section-heading"><h2>建立新存檔</h2><button type="button" id="close-create" class="icon-button" aria-label="關閉">×</button></div><p class="muted">依這裡的順序持續分配，建立後固定不變。</p><label>存檔名稱 <span class="muted small">選填</span><input id="new-name" maxlength="60" placeholder="日期、隊名都可以，例如：0919 固定團"></label><fieldset><legend>隊員 · 分配順序</legend><label class="member-count-label">隊伍人數<select id="member-count"><option value="4" selected>4 人</option><option value="3">3 人</option><option value="2">2 人</option></select></label><p class="small muted">只分給啟用的隊員。人數與順序建立後固定，換隊伍請另建存檔。</p><div class="create-grid"><label>01<input name="member" required maxlength="30" placeholder="第 1 位隊員名稱"></label><label>02<input name="member" required maxlength="30" placeholder="第 2 位隊員名稱"></label><label>03<input name="member" required maxlength="30" placeholder="第 3 位隊員名稱"></label><label>04<input name="member" required maxlength="30" placeholder="第 4 位隊員名稱"></label></div></fieldset><fieldset><legend>固定四種道具</legend><p class="muted small">證明 · 結晶(100) · 結晶(300) · 結晶(500)</p></fieldset><p id="create-error" role="alert" class="error" hidden></p><button id="create-submit" class="primary full" type="submit">建立存檔，開始分配</button></form></dialog>
   <dialog id="confirm-dialog" aria-labelledby="confirm-title"><form method="dialog"><h2 id="confirm-title">確認操作</h2><p id="confirm-message" style="margin-top:16px"></p><div class="latest-actions"><button value="cancel" id="confirm-cancel">取消</button><button value="confirm" class="primary">確認</button></div></form></dialog>
+  <dialog id="restart-dialog" aria-labelledby="restart-title">
+    <form id="restart-form">
+      <div class="section-heading"><h2 id="restart-title">重開本局</h2><button type="button" class="icon-button" id="close-restart" aria-label="關閉">×</button></div>
+      <p id="restart-team"></p>
+      <p class="muted">沿用隊員和順序，四種道具的累計歸零，從第一位開始分配。上一局會留在「我的存檔」，隨時能切回去。</p>
+      <p id="restart-draft" class="error" hidden>這輪尚未存檔，重開後會清空目前輸入。</p>
+      <label>新局名稱<input id="restart-name" maxlength="60" required></label>
+      <div class="team-actions"><button type="button" id="cancel-restart">取消</button><button class="primary" type="submit">保留舊局並重開</button></div>
+    </form>
+  </dialog>
   <input type="file" id="backup-file" accept="application/json,.json" hidden>
 </body>
 </html>

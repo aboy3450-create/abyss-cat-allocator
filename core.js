@@ -24,13 +24,51 @@ export function newSave({ id, name, members, now = new Date().toISOString() }) {
   if (typeof name !== 'string' || name.trim().length > 60) throw new Error('存檔名稱最多 60 字。');
   return { id, name: name.trim() || people.join('・'), members: people, items: [...DEFAULT_ITEMS], totals: emptyTotals(people.length), next: [0, 0, 0, 0], count: 0, lastSeq: 0, version: 0, createdAt: now, updatedAt: now };
 }
-// Each of the four items has its own queue of 2–4 members, independent of quantity.
-export function allocate(save, input) {
-  const qty = quantities(input);
-  const memberCount = save.members.length;
-  const allocations = qty.map((n, item) => {
-    const row = Array(memberCount).fill(Math.floor(n / memberCount));
-    for (let i = 0; i < n % memberCount; i++) row[(save.next[item] + i) % memberCount]++;
+// A team that keeps playing after a draw first catches up the players who lost.
+// Totals differ by at most one, so each plan has at most one catch-up group.
+export function planRound(save, input) {
+  const size = save.members.length;
+  return quantities(input).map((amount, item) => {
+    const totals = save.totals[item];
+    const order = start => save.members.map((_, i) => (start + i) % size);
+    let cursor = save.next[item];
+    const minimum = Math.min(...totals);
+    const lowest = order(cursor).filter(i => totals[i] === minimum);
+    const catchUp = lowest.length < size && amount >= lowest.length ? lowest : [];
+    if (catchUp.length) cursor = (catchUp.at(-1) + 1) % size;
+    const remaining = amount - catchUp.length;
+    const cycles = Math.floor(remaining / size);
+    const tail = remaining % size;
+    const eligible = tail ? (amount < lowest.length ? lowest : order(cursor)) : [];
+    return { catchUp, cycles, cursor, tail, eligible };
+  });
+}
+
+export function rollWinners(plans) {
+  return plans.map(({ eligible, tail }) => {
+    const pool = [...eligible];
+    return Array.from({ length: tail }, () => {
+      // Reject the excess values so even a three-person draw has equal odds.
+      const byte = new Uint8Array(1);
+      do { crypto.getRandomValues(byte); } while (byte[0] >= 256 - 256 % pool.length);
+      return pool.splice(byte[0] % pool.length, 1)[0];
+    });
+  });
+}
+
+export function allocate(save, input, winners = null) {
+  const plans = planRound(save, input);
+  const next = [...save.next];
+  if (winners !== null && (!Array.isArray(winners) || winners.length !== plans.length)) throw new Error('骰選資料不完整。');
+  const allocations = plans.map(({ catchUp, cycles, cursor, tail, eligible }, item) => {
+    const picked = winners === null ? eligible.slice(0, tail) : winners[item];
+    if (!Array.isArray(picked) || picked.length !== tail || new Set(picked).size !== tail || picked.some(i => !eligible.includes(i))) {
+      throw new Error(`${save.items[item]} 的得主人數或名單有誤。`);
+    }
+    const row = Array(save.members.length).fill(cycles);
+    for (const person of [...catchUp, ...picked]) row[person]++;
+    // Keep the original order among the people still owed an item.
+    next[item] = tail ? eligible.find(i => !picked.includes(i)) : cursor;
     return row;
   });
   const totals = save.totals.map((row, item) => row.map((n, person) => {
@@ -38,7 +76,18 @@ export function allocate(save, input) {
     if (!Number.isSafeInteger(sum)) throw new Error('累計數量超過可精確計算範圍，請備份後建立新存檔。');
     return sum;
   }));
-  return { allocations, totals, before: [...save.next], next: save.next.map((n, i) => (n + qty[i]) % memberCount) };
+  return { allocations, totals, before: [...save.next], next, plans };
+}
+
+export function planText(members, plan, draw = false) {
+  const { catchUp, cycles, cursor, tail, eligible } = plan;
+  const parts = catchUp.map(i => members[i]);
+  if (cycles) parts.push(sequenceText(members, cursor, cycles * members.length));
+  if (tail) {
+    if (draw) parts.push(`骰 ${tail} 份（${eligible.map(i => members[i]).join('、')}）`);
+    else parts.push(...eligible.slice(0, tail).map(i => members[i]));
+  }
+  return parts.join(' → ') || '本輪 0 個，順序不變';
 }
 export function sequenceText(members, start, quantity) {
   if (!quantity) return '本輪 0 個，順序不變';
@@ -54,13 +103,32 @@ export function localDate() {
 export function roundLabel(round) {
   return `${round.date.slice(5).replace('-', '')}(${round.dayRound})`;
 }
+export function roundRecord(save, seq, date, at, qty, note, result, winners) {
+  const { allocations, before, plans } = result;
+  const record = { saveId: save.id, seq, date, at, qty: [...qty], note, before, allocations };
+  // Old normal rounds can still use sequenceText. A draw can leave gaps in the rotation.
+  if (winners !== null && winners.some(row => row.length)) {
+    record.winners = winners;
+  }
+  record.plans = plans;
+  return record;
+}
+export function recordedText(members, round, item) {
+  if (!round.plans) return sequenceText(members, round.before[item], round.qty[item]);
+  const plan = round.plans[item];
+  const winners = round.winners?.[item];
+  if (!winners?.length) return planText(members, plan);
+  const fixed = planText(members, { ...plan, tail: 0 });
+  const prefix = plan.cycles || plan.catchUp.length ? fixed + ' → ' : '';
+  return prefix + '骰中 ' + winners.map(i => members[i]).join('、');
+}
 export function compactRoundText(members, round) {
   const labels = ['證明', '(100)', '(300)', '(500)'];
   const parts = round.qty.flatMap((quantity, item) => {
     if (!quantity) return [];
     const recipients = Array.from({ length: members.length }, (_, offset) => (round.before[item] + offset) % members.length)
       .filter(person => round.allocations[item][person] > 0)
-      .map(person => `${members[person]}${round.allocations[item][person] > 1 ? `×${round.allocations[item][person]}` : ''}`);
+      .map(person => `${round.winners?.[item]?.includes(person) ? '骰' : ''}${members[person]}${round.allocations[item][person] > 1 ? `×${round.allocations[item][person]}` : ''}`);
     return [`${labels[item]}：${recipients.join('、')}`];
   });
   return `${roundLabel(round)}${parts.length ? ` ${parts.join('。 ')}。` : ''}`;
@@ -78,8 +146,9 @@ export function validateBackup(data, id) {
     if (!Number.isSafeInteger(raw.seq) || raw.seq <= previousSeq) throw new Error('備份的輪次順序不正確。');
     validDate(raw.date);
     if (typeof raw.at !== 'string' || !Number.isFinite(Date.parse(raw.at))) throw new Error('備份含有無效的時間。');
-    const result = allocate(save, raw.qty);
-    const round = { saveId: id, seq: raw.seq, date: raw.date, at: raw.at, qty: [...raw.qty], note: validNote(raw.note), before: result.before, allocations: result.allocations };
+    const winners = raw.winners ?? null;
+    const result = allocate(save, raw.qty, winners);
+    const round = roundRecord(save, raw.seq, raw.date, raw.at, raw.qty, validNote(raw.note), result, winners);
     rounds.push(round);
     Object.assign(save, { totals: result.totals, next: result.next, count: save.count + 1, lastSeq: raw.seq });
     const day = days.get(raw.date) || { saveId: id, date: raw.date, count: 0, qty: [0, 0, 0, 0] };
